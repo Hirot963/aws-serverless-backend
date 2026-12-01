@@ -33,7 +33,6 @@ const buildImageUrl = (imageKey: string, requestedUrl: unknown) => {
   if (parsed.protocol !== "https:" || parsed.search || parsed.hash) {
     return null;
   }
-  // 設定漏れのときに「*.cloudfront.net なら何でも通す」と甘くせず、設定エラーとして止める
   const configuredUrl = cloudfrontUrl();
   if (!configuredUrl.startsWith("https://")) {
     throw new Error("環境変数 CLOUDFRONT_URL は https:// から始まる URL を指定してください");
