@@ -5,7 +5,6 @@ import { ok, badReq, internal } from "../shared/response";
 import { queryAll, scanAll } from "../shared/paginate";
 import { PRODUCT_CATEGORIES } from "../shared/productInput";
 
-// 画面設計書 S02: GET /products?limit=12、次ページは lastKey（カーソル方式）
 const DEFAULT_PAGE_SIZE = 12;
 
 type Item = Record<string, any>;
@@ -16,7 +15,6 @@ interface Cursor {
   productId: string;
 }
 
-// 新着順（createdAt 降順）。同じ日時のときも順番がぶれないよう sellerId・productId で決める
 const compareItems = (a: Cursor | Item, b: Cursor | Item): number => {
   if (a.createdAt !== b.createdAt) {
     return a.createdAt < b.createdAt ? 1 : -1;
@@ -50,8 +48,6 @@ const decodeCursor = (raw: string): Cursor | null => {
   }
 };
 
-// category-createdAt-index を新しい順に読み、カーソルより後の商品を need 件集める。
-// 境目の商品と同じ日時の商品が次のページに残っていると取りこぼすため、同じ日時が続く間は読み続ける
 const collectByCategory = async (
   category: string,
   cursor: Cursor | null,
@@ -119,7 +115,6 @@ export const handler = async (
       }
     }
 
-    // limit も lastKey もないときは、これまでどおり全件を返す（画面側でページ分けしているフロント向け）
     if (limit === undefined && !cursor) {
       const all = sellerId
         ? (
@@ -143,13 +138,11 @@ export const handler = async (
       return ok({ items, count: items.length });
     }
 
-    // カーソル方式：limit + 1 件集めて、次のページがあるかを判定する
     const pageSize = limit ?? DEFAULT_PAGE_SIZE;
     const need = pageSize + 1;
 
     let candidates: Item[];
     if (sellerId) {
-      // 出品者ごとの商品数は限られるので、まとめて読んでから並べる
       candidates = (
         await queryAll({
           TableName: productsTable(),
@@ -160,7 +153,6 @@ export const handler = async (
     } else if (category) {
       candidates = await collectByCategory(category, cursor, need);
     } else {
-      // 全カテゴリ：カテゴリごとに新しい順に読み、まとめて並べ直す（テーブル全体の Scan を避ける）
       const perCategory = await Promise.all(
         PRODUCT_CATEGORIES.map((c) => collectByCategory(c, cursor, need)),
       );
