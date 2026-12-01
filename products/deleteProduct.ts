@@ -1,6 +1,6 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { DeleteCommand } from '@aws-sdk/lib-dynamodb';
-import { db, PRODUCTS_TABLE } from '../shared/db';
+import { db, productsTable } from '../shared/db';
 import { ok, badReq, forbidden, notFound, internal } from '../shared/response';
 import { getCaller } from '../shared/auth';
 
@@ -31,7 +31,7 @@ export const handler = async (
 
     await db.send(
       new DeleteCommand({
-        TableName: PRODUCTS_TABLE,
+        TableName: productsTable(),
         Key: {
           sellerId,
           productId,

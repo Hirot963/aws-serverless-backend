@@ -3,8 +3,17 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 export const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
-export const PRODUCTS_TABLE = process.env.PRODUCTS_TABLE!;
-export const ORDERS_TABLE   = process.env.ORDERS_TABLE!;
-export const CART_TABLE     = process.env.CART_TABLE!;
-export const IMAGE_BUCKET   = process.env.IMAGE_BUCKET!;
-export const CLOUDFRONT_URL = process.env.CLOUDFRONT_URL!;
+// 環境変数の設定漏れを、DynamoDB / S3 の分かりにくいエラーではなく名前付きのエラーにする。
+// Lambda ごとに必要な環境変数が違うため、読み込み時ではなく使うときに確認する。
+const requireEnv = (name: string): string => {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`環境変数 ${name} が設定されていません`);
+  }
+  return value;
+};
+
+export const productsTable = () => requireEnv('PRODUCTS_TABLE');
+export const ordersTable   = () => requireEnv('ORDERS_TABLE');
+export const imageBucket   = () => requireEnv('IMAGE_BUCKET');
+export const cloudfrontUrl = () => requireEnv('CLOUDFRONT_URL');
