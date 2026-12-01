@@ -8,7 +8,6 @@ import {
   forbidden,
   notFound,
   conflict,
-  unavailable,
   internal,
 } from "../shared/response";
 import { getCaller, parseJsonBody } from "../shared/auth";
@@ -105,8 +104,6 @@ const parseLines = (
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 
-// 同じ requestId で再送されたとき、同じ注文IDになるように
-// 「購入者・requestId・出品者」から UUID 形式の注文IDを決める
 const deriveOrderId = (buyerId: string, requestId: string, sellerId: string) => {
   const h = createHash("sha256")
     .update(`${buyerId}#${requestId}#${sellerId}`)
@@ -131,7 +128,6 @@ const findExistingOrders = async (buyerId: string, orderIds: string[]) => {
     .filter((item): item is Record<string, any> => item !== undefined);
 };
 
-// すでに保存済みの注文を、初回と同じ形のレスポンスで返す
 const replayOrders = (orders: Record<string, any>[]) =>
   created({
     orderId: orders[0].orderId,
@@ -172,7 +168,6 @@ export const handler = async (
       return badReq(parsed.message);
     }
 
-    // 出品者ごとに1件の注文を作る。requestId があれば注文IDを固定して二重注文を防ぐ
     const orderIdBySeller = new Map<string, string>();
     for (const line of parsed.lines) {
       if (!orderIdBySeller.has(line.sellerId)) {
@@ -186,8 +181,6 @@ export const handler = async (
     }
     const orderIds = Array.from(orderIdBySeller.values());
 
-    // 再送（前回は保存できたが返事が届かなかった場合など）は、在庫チェックより先に
-    // 保存済みの注文を返す。先に在庫を見ると、前回の注文で減った在庫で 409 になるため
     if (requestId) {
       const existing = await findExistingOrders(buyerId, orderIds);
       if (existing.length > 0) {
@@ -302,7 +295,6 @@ export const handler = async (
             status: "confirmed",
             createdAt,
           },
-          // 同じ requestId の注文がすでにあれば保存しない（同時に2回届いた場合の保険）
           ConditionExpression: "attribute_not_exists(orderId)",
         },
       });
@@ -316,7 +308,6 @@ export const handler = async (
       }
       console.error("createOrder トランザクション中止:", err.CancellationReasons);
 
-      // CancellationReasons は TransactItems と同じ順番で並ぶ
       const reasons: { Code?: string }[] = err.CancellationReasons ?? [];
       const failed = (from: number, to?: number) =>
         reasons.slice(from, to).some((r) => r?.Code === "ConditionalCheckFailed");
@@ -333,8 +324,7 @@ export const handler = async (
           { reason: "CHANGED_DURING_ORDER" },
         );
       }
-      // 同じ商品への同時注文の衝突（TransactionConflict）や、アクセス集中による制限など
-      return unavailable(
+      return conflict(
         "注文が混み合っています。しばらくしてからもう一度お試しください",
         { reason: "RETRY" },
       );
