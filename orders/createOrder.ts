@@ -62,7 +62,10 @@ const parseLines = (
       quantity < 1 ||
       quantity > MAX_STOCK
     ) {
-      return { ok: false, message: "数量は1以上の整数で指定してください" };
+      return {
+        ok: false,
+        message: `数量は1以上${MAX_STOCK.toLocaleString()}以下の整数で指定してください`,
+      };
     }
     if (price !== undefined && (typeof price !== "number" || !Number.isFinite(price))) {
       return { ok: false, message: "価格の形式が不正です" };
