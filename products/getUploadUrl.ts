@@ -2,7 +2,7 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "crypto";
-import { IMAGE_BUCKET } from "../shared/db";
+import { imageBucket } from "../shared/db";
 import { ok, badReq, forbidden, internal } from "../shared/response";
 import { getCaller } from "../shared/auth";
 
@@ -58,7 +58,7 @@ export const handler = async (
     const imageKey = `uploads/${randomUUID()}.${ext}`;
 
     const command = new PutObjectCommand({
-      Bucket: IMAGE_BUCKET,
+      Bucket: imageBucket(),
       Key: imageKey,
       ContentType: contentType,
       ContentLength: fileSize,

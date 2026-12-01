@@ -1,4 +1,4 @@
-import { CLOUDFRONT_URL } from "./db";
+import { cloudfrontUrl } from "./db";
 
 export const PRODUCT_CATEGORIES = ["electronics", "fashion", "books", "food"];
 export const MAX_NAME_LENGTH = 100;
@@ -33,13 +33,13 @@ const buildImageUrl = (imageKey: string, requestedUrl: unknown) => {
   if (parsed.protocol !== "https:" || parsed.search || parsed.hash) {
     return null;
   }
-  const allowedHost = CLOUDFRONT_URL?.startsWith("https://")
-    ? new URL(CLOUDFRONT_URL).host
-    : null;
-  const hostOk = allowedHost
-    ? parsed.host === allowedHost
-    : parsed.host.endsWith(".cloudfront.net");
-  if (!hostOk || parsed.pathname !== `/${imageKey}`) {
+  // 設定漏れのときに「*.cloudfront.net なら何でも通す」と甘くせず、設定エラーとして止める
+  const configuredUrl = cloudfrontUrl();
+  if (!configuredUrl.startsWith("https://")) {
+    throw new Error("環境変数 CLOUDFRONT_URL は https:// から始まる URL を指定してください");
+  }
+  const allowedHost = new URL(configuredUrl).host;
+  if (parsed.host !== allowedHost || parsed.pathname !== `/${imageKey}`) {
     return null;
   }
   return parsed.toString();

@@ -1,7 +1,7 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { PutCommand } from "@aws-sdk/lib-dynamodb";
 import { randomUUID } from "crypto";
-import { db, PRODUCTS_TABLE } from "../shared/db";
+import { db, productsTable } from "../shared/db";
 import { created, badReq, forbidden, internal } from "../shared/response";
 import { getCaller, parseJsonBody } from "../shared/auth";
 import { parseProductInput } from "../shared/productInput";
@@ -49,7 +49,7 @@ export const handler = async (
 
     await db.send(
       new PutCommand({
-        TableName: PRODUCTS_TABLE,
+        TableName: productsTable(),
         Item: item,
       })
     );

@@ -1,13 +1,14 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { TransactWriteCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
-import { db, PRODUCTS_TABLE, ORDERS_TABLE } from "../shared/db";
+import { db, productsTable, ordersTable } from "../shared/db";
 import {
   created,
   badReq,
   forbidden,
   notFound,
   conflict,
+  unavailable,
   internal,
 } from "../shared/response";
 import { getCaller, parseJsonBody } from "../shared/auth";
@@ -101,6 +102,45 @@ const parseLines = (
   return { ok: true, lines: Array.from(merged.values()) };
 };
 
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
+
+// 同じ requestId で再送されたとき、同じ注文IDになるように
+// 「購入者・requestId・出品者」から UUID 形式の注文IDを決める
+const deriveOrderId = (buyerId: string, requestId: string, sellerId: string) => {
+  const h = createHash("sha256")
+    .update(`${buyerId}#${requestId}#${sellerId}`)
+    .digest("hex");
+  const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+};
+
+const findExistingOrders = async (buyerId: string, orderIds: string[]) => {
+  const results = await Promise.all(
+    orderIds.map((orderId) =>
+      db.send(
+        new GetCommand({
+          TableName: ordersTable(),
+          Key: { buyerId, orderId },
+        }),
+      ),
+    ),
+  );
+  return results
+    .map((r) => r.Item)
+    .filter((item): item is Record<string, any> => item !== undefined);
+};
+
+// すでに保存済みの注文を、初回と同じ形のレスポンスで返す
+const replayOrders = (orders: Record<string, any>[]) =>
+  created({
+    orderId: orders[0].orderId,
+    orderIds: orders.map((o) => o.orderId),
+    totalPrice: orders.reduce((sum, o) => sum + Number(o.totalPrice), 0),
+    status: orders[0].status,
+    createdAt: orders[0].createdAt,
+  });
+
 export const handler = async (
   e: APIGatewayProxyEvent,
 ): Promise<APIGatewayProxyResult> => {
@@ -119,16 +159,47 @@ export const handler = async (
       return badReq("JSON の形式が不正です");
     }
 
+    const requestId = body.value?.requestId;
+    if (
+      requestId !== undefined &&
+      (typeof requestId !== "string" || !REQUEST_ID_PATTERN.test(requestId))
+    ) {
+      return badReq("requestId の形式が不正です");
+    }
+
     const parsed = parseLines(body.value?.items);
     if (!parsed.ok) {
       return badReq(parsed.message);
+    }
+
+    // 出品者ごとに1件の注文を作る。requestId があれば注文IDを固定して二重注文を防ぐ
+    const orderIdBySeller = new Map<string, string>();
+    for (const line of parsed.lines) {
+      if (!orderIdBySeller.has(line.sellerId)) {
+        orderIdBySeller.set(
+          line.sellerId,
+          requestId
+            ? deriveOrderId(buyerId, requestId, line.sellerId)
+            : randomUUID(),
+        );
+      }
+    }
+    const orderIds = Array.from(orderIdBySeller.values());
+
+    // 再送（前回は保存できたが返事が届かなかった場合など）は、在庫チェックより先に
+    // 保存済みの注文を返す。先に在庫を見ると、前回の注文で減った在庫で 409 になるため
+    if (requestId) {
+      const existing = await findExistingOrders(buyerId, orderIds);
+      if (existing.length > 0) {
+        return replayOrders(existing);
+      }
     }
 
     const products = await Promise.all(
       parsed.lines.map((line) =>
         db.send(
           new GetCommand({
-            TableName: PRODUCTS_TABLE,
+            TableName: productsTable(),
             Key: { sellerId: line.sellerId, productId: line.productId },
           }),
         ),
@@ -192,7 +263,7 @@ export const handler = async (
 
     const transactItems: any[] = verified.map((line) => ({
       Update: {
-        TableName: PRODUCTS_TABLE,
+        TableName: productsTable(),
         Key: { sellerId: line.sellerId, productId: line.productId },
         UpdateExpression: "SET stock = stock - :qty",
         ConditionExpression:
@@ -203,14 +274,11 @@ export const handler = async (
         },
       },
     }));
+    const stockUpdateCount = transactItems.length;
 
-    const orderIds: string[] = [];
     let totalPrice = 0;
 
     for (const [sellerId, sellerLines] of linesBySeller) {
-      const orderId = randomUUID();
-      orderIds.push(orderId);
-
       const orderItems = sellerLines.map((line) => ({
         sellerId: line.sellerId,
         productId: line.productId,
@@ -224,21 +292,53 @@ export const handler = async (
 
       transactItems.push({
         Put: {
-          TableName: ORDERS_TABLE,
+          TableName: ordersTable(),
           Item: {
             buyerId,
-            orderId,
+            orderId: orderIdBySeller.get(sellerId)!,
             sellerId,
             items: orderItems,
             totalPrice: sellerTotal,
             status: "confirmed",
             createdAt,
           },
+          // 同じ requestId の注文がすでにあれば保存しない（同時に2回届いた場合の保険）
+          ConditionExpression: "attribute_not_exists(orderId)",
         },
       });
     }
 
-    await db.send(new TransactWriteCommand({ TransactItems: transactItems }));
+    try {
+      await db.send(new TransactWriteCommand({ TransactItems: transactItems }));
+    } catch (err: any) {
+      if (err?.name !== "TransactionCanceledException") {
+        throw err;
+      }
+      console.error("createOrder トランザクション中止:", err.CancellationReasons);
+
+      // CancellationReasons は TransactItems と同じ順番で並ぶ
+      const reasons: { Code?: string }[] = err.CancellationReasons ?? [];
+      const failed = (from: number, to?: number) =>
+        reasons.slice(from, to).some((r) => r?.Code === "ConditionalCheckFailed");
+
+      if (requestId && failed(stockUpdateCount)) {
+        const existing = await findExistingOrders(buyerId, orderIds);
+        if (existing.length > 0) {
+          return replayOrders(existing);
+        }
+      }
+      if (reasons.length === 0 || failed(0, stockUpdateCount)) {
+        return conflict(
+          "在庫または価格が変更された商品があります。最新の内容をご確認ください",
+          { reason: "CHANGED_DURING_ORDER" },
+        );
+      }
+      // 同じ商品への同時注文の衝突（TransactionConflict）や、アクセス集中による制限など
+      return unavailable(
+        "注文が混み合っています。しばらくしてからもう一度お試しください",
+        { reason: "RETRY" },
+      );
+    }
 
     return created({
       orderId: orderIds[0],
@@ -249,14 +349,6 @@ export const handler = async (
     });
   } catch (err: any) {
     console.error("createOrder エラー:", err);
-
-    if (err?.name === "TransactionCanceledException") {
-      return conflict(
-        "在庫または価格が変更された商品があります。最新の内容をご確認ください",
-        { reason: "CHANGED_DURING_ORDER" },
-      );
-    }
-
     return internal();
   }
 };

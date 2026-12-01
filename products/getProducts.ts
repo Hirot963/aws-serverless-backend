@@ -1,5 +1,5 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
-import { PRODUCTS_TABLE } from "../shared/db";
+import { productsTable } from "../shared/db";
 import { ok, badReq, internal } from "../shared/response";
 import { queryAll, scanAll } from "../shared/paginate";
 
@@ -23,13 +23,13 @@ export const handler = async (
 
     const all = category
       ? await queryAll({
-          TableName: PRODUCTS_TABLE,
+          TableName: productsTable(),
           IndexName: "category-createdAt-index",
           KeyConditionExpression: "category = :cat",
           ExpressionAttributeValues: { ":cat": category },
           ScanIndexForward: false,
         })
-      : await scanAll({ TableName: PRODUCTS_TABLE });
+      : await scanAll({ TableName: productsTable() });
 
     const sorted = all.sort(byCreatedAtDesc);
     const items = limit ? sorted.slice(0, limit) : sorted;

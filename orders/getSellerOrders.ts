@@ -1,5 +1,5 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
-import { ORDERS_TABLE } from "../shared/db";
+import { ordersTable } from "../shared/db";
 import { ok, forbidden, internal } from "../shared/response";
 import { getCaller } from "../shared/auth";
 import { queryAll } from "../shared/paginate";
@@ -19,7 +19,7 @@ export const handler = async (
     }
 
     const items = await queryAll({
-      TableName: ORDERS_TABLE,
+      TableName: ordersTable(),
       IndexName: "seller-order-index",
       KeyConditionExpression: "sellerId = :sellerId",
       ExpressionAttributeValues: {

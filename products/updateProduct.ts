@@ -1,6 +1,6 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import { db, PRODUCTS_TABLE } from "../shared/db";
+import { db, productsTable } from "../shared/db";
 import {
   ok,
   badReq,
@@ -80,7 +80,7 @@ export const handler = async (
 
     const result = await db.send(
       new UpdateCommand({
-        TableName: PRODUCTS_TABLE,
+        TableName: productsTable(),
         Key: {
           sellerId,
           productId,
